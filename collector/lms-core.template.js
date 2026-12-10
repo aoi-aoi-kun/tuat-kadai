@@ -127,8 +127,19 @@ var TuatLmsCore = function TuatLmsCore(opts) {
   }
 
   // 締切（期限・受付終了）が設定されていない課題・小テスト（1.2.0〜。以前は捨てていた＝見逃しの原因）
-  // ・公開から21日以内（または初めて見た日から21日以内）のもの：見つけた日＋7日を【推定】の締切にして課題にする
+  // 本人ルール（2026-12-09）：締切の記載がないものは「その科目の授業日」を締切として【推定】で登録する（フォームと同じ）。
+  // ・授業日＝公開日（分からなければ初めて見た日）以降で、CampusWeb の履修の曜日に当たる最初の日。履修が分からない科目は公開日（初めて見た日）そのもの。
+  // ・公開から21日以内（または初めて見た日から21日以内）のもの：上の授業日を【推定】の締切にして課題にする
   // ・それより古い・公開日が分からないもの：締切一覧には入れず「要確認」（review）にする
+  function classDayFrom(siteTitle, from) {
+    for (let k = 0; k < 7; k++) {
+      const d = jstDate(new Date(new Date(from + 'T12:00:00+09:00').getTime() + k * 864e5));
+      const slot = classSlot(siteTitle, d);
+      if (!slot.known) return { date: from, known: false };
+      if (slot.classDay) return { date: d, known: true };
+    }
+    return { date: from, known: false };
+  }
   async function undatedItems(list, titleOf) {
     const out = [];
     const seen = get('undatedSeen', {});
@@ -138,12 +149,13 @@ var TuatLmsCore = function TuatLmsCore(opts) {
       const openDay = u.open ? jstDate(new Date(u.open)) : null;
       const recent = (openDay || first) >= jstDate(new Date(Date.now() - 21 * 864e5));
       const quiz = !!u.q;
-      const estDay = jstDate(new Date(new Date(first + 'T12:00:00+09:00').getTime() + 7 * 864e5));
+      const cd = classDayFrom(titleOf[u.site] || '', openDay || first);
+      const why = cd.known ? `${openDay ? '公開日' : '見つけた日'}以降の最初の授業日（${cd.date}）` : `授業の曜日が分からないため${openDay ? '公開日' : '見つけた日'}（${cd.date}）を授業日とみなし、その日`;
       out.push({ type: 'task', source: 'lms', source_id: u.id, kind: quiz ? 'quiz' : 'assignment', site: u.site, course_title: titleOf[u.site],
         title: quiz ? '小テスト: ' + u.q.title : u.a.title,
-        due_at: recent ? estDay + 'T23:59:00+09:00' : null, estimated: true, review: !recent,
+        due_at: recent ? cd.date + 'T23:59:00+09:00' : null, estimated: true, review: !recent,
         url: quiz ? await toolUrl(u.site, 'sakai.samigo') : await assignmentUrl(u.site, u.a.id),
-        note: `⚠ LMSに締切が設定されていません${openDay ? `（公開 ${openDay}）` : ''}。` + (recent ? `見つけた日（${first}）＋7日を仮の締切にしました。` : '締切一覧には入れず要確認にしています。') + '本当の締切を授業ページ・お知らせで確認してください。' });
+        note: `【推定】⚠ LMSに締切が設定されていません${openDay ? `（公開 ${openDay}）` : ''}。` + (recent ? `${why}を締切にしました。` : '締切一覧には入れず要確認にしています。') + '本当の締切を授業ページ・お知らせで確認してください。' });
     }
     // 古い記録は捨てる（今あるものだけ残す）
     const keep = {}; for (const u of list) keep[u.id] = seen[u.id];
@@ -370,7 +382,7 @@ var TuatLmsCore = function TuatLmsCore(opts) {
     }
   }
 
-  // fallback：締切もページ名の日付もないときに使う仮の締切（例：お知らせの掲載日＋7日）{ date: 'YYYY-MM-DD', why: '…' }
+  // fallback：締切もページ名の日付もないときに使う仮の締切（例：お知らせの掲載日＝授業日とみなす）{ date: 'YYYY-MM-DD', why: '…' }
   function formsIn(doc, site, pageUrl, pageTitle, fallback) {
     linkifyForms(doc);
     const out = [];

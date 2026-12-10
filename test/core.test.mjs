@@ -12,8 +12,8 @@ const day = (d) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).
 const AY = (() => { const [y, m] = day(0).split("-").map(Number); return m <= 3 ? y - 1 : y; })(); // 年度
 const md = (d) => { const [, m, dd] = day(d).split("-"); return `${+m}/${+dd}`; };
 
-function load(routes) {
-  const store = {};
+function load(routes, init = {}) {
+  const store = { ...init };
   const fetch = async (path) => {
     const p = String(path);
     const key = Object.keys(routes).find((k) => p.startsWith(k));
@@ -44,14 +44,33 @@ test("締切の無い課題・小テストを捨てない（新しいものは�
   const byId = Object.fromEntries(items.filter((i) => i.type === "task").map((i) => [i.source_id, i]));
   assert.ok(byId["asg:a1"], "期限なしの課題がある");
   assert.equal(byId["asg:a1"].estimated, true);
-  assert.equal(byId["asg:a1"].due_at, `${day(7)}T23:59:00+09:00`);
+  // 履修の曜日が分からない科目：見つけた日（公開日なし＝今日）を授業日とみなす（本人ルール 12/09。＋7日はやめた）
+  assert.equal(byId["asg:a1"].due_at, `${day(0)}T23:59:00+09:00`);
+  assert.match(byId["asg:a1"].note, /^【推定】/);
   assert.ok(!byId["asg:a2"], "提出済みの期限なしは出さない");
   assert.equal(byId["quiz:11"].review, false);
-  assert.ok(byId["quiz:11"].due_at);
+  assert.equal(byId["quiz:11"].due_at, `${day(-2)}T23:59:00+09:00`, "公開日を授業日とみなす");
   assert.equal(byId["quiz:12"].review, true);
   assert.equal(byId["quiz:12"].due_at, null);
   assert.ok(byId["quiz:13"] && !byId["quiz:13"].estimated);
   assert.equal(byId["quiz:13"].site, "S1");
+});
+
+test("締切の無い課題は、公開日以降の最初の授業日（CampusWeb の曜日）を【推定】の締切にする", async () => {
+  const wdOf = (d) => ((new Date(day(d) + "T00:00:00Z").getUTCDay() + 6) % 7) + 1;
+  const { core } = load({
+    "/direct/sam_pub/context/S1": { sam_pub_collection: [
+      { publishedAssessmentId: 21, title: "授業後テスト", dueDate: null, startDate: Date.now() - 2 * 864e5 },
+    ] },
+  }, { coursePeriods: [{ name: "生態学", wd: wdOf(1), p: 2 }] });
+  const items = await core.lmsTaskItems([
+    { id: "b1", context: "S1", title: "期限なし課題", openTimeString: new Date(Date.now() - 4 * 864e5).toISOString(), submissions: [] },
+  ], sites);
+  const byId = Object.fromEntries(items.filter((i) => i.type === "task").map((i) => [i.source_id, i]));
+  assert.equal(byId["quiz:21"].due_at, `${day(1)}T23:59:00+09:00`, "公開2日前→次の授業日（明日）");
+  assert.equal(byId["asg:b1"].due_at, `${day(1)}T23:59:00+09:00`, "公開4日前→その後の最初の授業日");
+  assert.equal(byId["asg:b1"].estimated, true);
+  assert.match(byId["asg:b1"].note, /最初の授業日/);
 });
 
 test("お知らせ本文の「〇日まで提出」（フォームなし）を課題にする。フォームと同じ日は重ねない", async () => {
