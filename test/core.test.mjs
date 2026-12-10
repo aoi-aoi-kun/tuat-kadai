@@ -81,3 +81,22 @@ test("本文の締切が LMS 課題と同じ日なら、本文のほうを捨て
   ]);
   assert.deepEqual(out.map((i) => i.source_id), ["asg:1", "text:y"]);
 });
+
+test("日程の行を呼ぶ側に渡す（通常の回・休講・補講振替）", async () => {
+  const { core } = load({
+    "/direct/lessons/site/S1": { lessons_collection: [{ id: 1, lessonTitle: "授業" }] },
+    "/direct/lessons/lesson/1": { contentsList: [
+      { type: 2, id: 21, name: `第9回/Class9(${md(3)})`, contentsList: [{ type: 5, html: "<p>今日の内容</p>" }] },
+      { type: 2, id: 22, name: `第10回(${md(10)}) 休講`, contentsList: [{ type: 5, html: "<p>休講です</p>" }] },
+    ] },
+    "/direct/announcement/site/S1": { announcement_collection: [{ id: "n9", title: "補講", createdOn: Date.now(), body: `<p>${md(20)} 補講を行います</p>` }] },
+  });
+  const got = [];
+  await core.pageDeadlineItems(sites, { onSchedule: (site, rows, makeups, readAll) => got.push({ site, rows, makeups, readAll }) });
+  assert.equal(got.length, 1);
+  const kinds = Object.fromEntries(got[0].rows.map((r) => [r.date, r.kind]));
+  assert.equal(kinds[day(3)], "normal");
+  assert.equal(kinds[day(10)], "cancel");
+  assert.equal(got[0].makeups.length, 1);
+  assert.equal(got[0].readAll, true);
+});

@@ -515,7 +515,7 @@ var TuatLmsCore = function TuatLmsCore(opts) {
     const p = Math.min(Math.max(c.p, 1), 6) - 1, pe = Math.min(Math.max(c.pe || c.p, 1), 6) - 1;
     return { known: true, classDay: true, start: PERIOD_START[p], end: PERIOD_END[pe] };
   }
-  function scheduleItems(site, siteTitle, texts, readAll) {
+  function scheduleItems(site, siteTitle, texts, readAll, onSchedule) {
     const best = new Map(), items = [], raw = [];
     const last = jstDate(new Date(Date.now() + 180 * 864e5));
     const makeups = [];
@@ -556,11 +556,13 @@ var TuatLmsCore = function TuatLmsCore(opts) {
     for (const m of [...new Set(makeups)].slice(0, 5))
       items.push(alertItem('lms_page', `${siteTitle}：日程 ${hashOf(m)}`, `補講・振替の記述があります（時刻が分からないので登録していません）：${m}`));
     // 呼ぶ側が自分の形で登録したいとき用（個人用スクリプト）：その科目で読めた日程の行・補講振替の行をそのまま渡す
-    if (opts.onSchedule) opts.onSchedule(site, raw.filter((r) => r.date >= today && r.date <= last), [...new Set(makeups)], readAll);
+    if (onSchedule) onSchedule(site, raw.filter((r) => r.date >= today && r.date <= last), [...new Set(makeups)], readAll);
     return items;
   }
 
-  async function pageDeadlineItems(sites) {
+  // callOpts.onSchedule(site, rows, makeups, readAll)：日程の行を呼ぶ側が自分で登録したいとき
+  async function pageDeadlineItems(sites, callOpts = {}) {
+    const onSchedule = callOpts.onSchedule || opts.onSchedule;
     const titleOf = Object.fromEntries(sites.map((s) => [s.id, s.title]));
     const items = [];
     formsNoDate = [];
@@ -589,7 +591,7 @@ var TuatLmsCore = function TuatLmsCore(opts) {
         }
         else { readAll = false; if (r.status === 401 || r.status >= 500) push(alertItem('lms', 'お知らせ：' + titleOf[site], `お知らせを読めませんでした（HTTP ${r.status}）`)); }
       } catch { readAll = false; push(alertItem('lms', 'お知らせ：' + titleOf[site], 'お知らせを読めませんでした')); }
-      push(...scheduleItems(site, titleOf[site], texts, readAll));
+      push(...scheduleItems(site, titleOf[site], texts, readAll, onSchedule));
       for (const t of texts) {
         const doc = new DOMParser().parseFromString('<div>' + t.html + '</div>', 'text/html');
         const found = formsIn(doc, site, t.portal, t.title, t.fallback);
@@ -600,7 +602,7 @@ var TuatLmsCore = function TuatLmsCore(opts) {
         for (const f of found) {
           if (f.due.slice(0, 10) < yesterday) continue; // 過ぎた締切は送らない
           push({ type: 'task', source: 'lms_page', source_id: 'form:' + f.url.slice(0, 280), kind: 'form', title: f.title, due_at: f.due,
-            estimated: f.estimated, url: f.url, note: f.note, course_title: titleOf[site], review: reviewSet.has(f.url), site });
+            estimated: f.estimated, url: f.url, note: f.note, course_title: titleOf[site], review: reviewSet.has(f.url), site, page_url: f.page_url || null });
         }
         // フォームのリンクが無い「〇日まで提出」（レポートのメール提出・紙の提出など）も課題にする（1.2.0〜）
         const texted = textDeadlines(doc, t, site, titleOf[site], found.map((f) => f.due.slice(0, 10)));
