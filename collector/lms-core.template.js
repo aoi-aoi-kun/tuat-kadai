@@ -239,7 +239,12 @@ var TuatLmsCore = function TuatLmsCore(opts) {
         }));
         doneMap[m.url] = sig(m);
       } catch (err) {
-        items.push(alertItem('lms_pdf', `${titleOf[m.site]}：${m.title}`, `PDF を読めませんでした（${err.message}）。中に締切が書かれていないか目で確認してください`));
+        const locked = /password/i.test(err.message);
+        items.push(alertItem('lms_pdf', `${titleOf[m.site]}：${m.title}`, locked
+          ? 'パスワード付きの PDF なので中を読めません。締切が書かれていないか目で確認してください'
+          : `PDF を読めませんでした（${err.message}）。中に締切が書かれていないか目で確認してください`));
+        // パスワード付きは何度読んでも同じなので、同じ版は読み直さない（1回15件の枠を毎回ふさがないため）。要確認は残る
+        if (locked) doneMap[m.url] = sig(m);
       }
     });
     set(key, doneMap);
