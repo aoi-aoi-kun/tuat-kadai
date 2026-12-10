@@ -6,6 +6,8 @@
 import { parseIcal } from "./ical";
 // @ts-ignore Text として同梱
 import collectorTemplate from "../collector/collector.user.template.js";
+// @ts-ignore Text として同梱（LMS を読む共通部品）
+import lmsCore from "../collector/lms-core.template.js";
 import { UserScope } from "./scope";
 import { currentTerm, dueFeeds, lookupIcsKey, lookupToken, type Kind } from "./system";
 import { coreTitle, decrypt, encrypt, jstDate, jstDay, sameDeadline, normTime, normTitle, nowIso, randomToken, sha256, str } from "./util";
@@ -481,7 +483,7 @@ export default {
     const icsM = url.pathname.match(/^\/ics\/(c_[A-Za-z0-9_-]{20,64})\.ics$/);
     if (icsM && req.method === "GET") return ics(env, icsM[1]);
     if (url.pathname === "/kit/collector.user.js" || url.pathname === "/kit/collector.meta.js") {
-      const full = (collectorTemplate as string).replaceAll("__API_BASE__", url.origin).replaceAll("__API_HOST__", url.hostname);
+      const full = (collectorTemplate as string).replace("/*__LMS_CORE__*/", () => lmsCore as string).replaceAll("__API_BASE__", url.origin).replaceAll("__API_HOST__", url.hostname);
       const body = url.pathname.endsWith(".meta.js") ? full.slice(0, full.indexOf("// ==/UserScript==") + 18) + "\n" : full;
       return new Response(body, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }

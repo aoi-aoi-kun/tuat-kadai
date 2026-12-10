@@ -138,6 +138,9 @@ test("収集スクリプトを配信する（送信先は配信元、合言葉�
   assert.ok(js.includes("@connect      127.0.0.1"));
   assert.ok(!js.includes("__API_BASE__"));
   assert.ok(!/supabase/i.test(js));
+  assert.ok(js.includes("var TuatLmsCore = function TuatLmsCore("), "LMS を読む共通部品が同梱されている");
+  assert.ok(!js.includes("/*__LMS_CORE__*/"));
+  assert.doesNotThrow(() => new Function(js.replace(/^\(async \(\) => \{[\s\S]*$/m, "")), "共通部品の文法");
   const meta = await (await fetch(BASE + "/kit/collector.meta.js")).text();
   assert.ok(meta.trim().endsWith("// ==/UserScript=="));
 });
