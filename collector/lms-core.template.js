@@ -191,6 +191,8 @@ var TuatLmsCore = function TuatLmsCore(opts) {
   // ・「ダウンロードしないで」とある資料は開かない。15MB まで、1回 15 件まで、前に読んだ版は読み直さない
   const PDF_DUE = /期限|締切|締め切り|〆切|提出|deadline|due/i;
   const PDF_TIME = /(\d{1,2})[:：時](\d{2})?分?/;
+  const PDF_STRONG = /期限|締切|締め切り|〆切|deadline|due/i;
+  const PDF_NOT_DATE = /^\s*(くらい|ぐらい|程度|ほど|以上|以下|未満|の人|倍|割)/;  // 「1/3 くらい」のような分数
   async function pdfText(url) {
     const r = await fetch(url, { credentials: 'include' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -224,9 +226,12 @@ var TuatLmsCore = function TuatLmsCore(opts) {
         let n = 0;
         pages.forEach((lines, pi) => lines.forEach((line, li) => {
           if (n >= 10 || line.length > 200) return;
-          const near = line + ' ' + (lines[li + 1] || ''); // 「提出期限」の次の行に日付があることも多い
           if (!PDF_DUE.test(line)) return;
+          // 「提出期限」の次の行に日付があることも多い。ただし次の行を見るのは、締切の語（期限・締切など）がある行だけ
+          // （「個別に提出してください」の次の行の「1/3 くらい」を日付と読んだ誤検出、実地 12/10）
+          const near = line + (PDF_STRONG.test(line) ? ' ' + (lines[li + 1] || '') : '');
           const dm = near.match(SCHED_DATE);
+          if (dm && PDF_NOT_DATE.test(near.slice(near.indexOf(dm[0]) + dm[0].length, near.indexOf(dm[0]) + dm[0].length + 6))) return;
           const date = dm && schedDate(dm);
           if (!date || date < today) return;
           if (/(小テスト|試験)の?(日|日程)|授業日|休講/.test(line) && !/提出|締切|期限/.test(line)) return;
