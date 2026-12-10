@@ -49,7 +49,8 @@ var TuatLmsCore = function TuatLmsCore(opts) {
   }
 
   async function lmsLoggedIn() {
-    const res = await fetch('/direct/assignment/my.json', { credentials: 'include' });
+    // LMS の JSON はブラウザに10分キャッシュされる。ログイン前の「空の一覧」を使い回さないよう、毎回取り直す（実地 12/10 で科目0件になった）
+    const res = await fetch('/direct/assignment/my.json?_=' + Date.now(), { credentials: 'include', cache: 'no-store' });
     if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return null;
     return (await res.json()).assignment_collection || [];
   }
@@ -73,14 +74,17 @@ var TuatLmsCore = function TuatLmsCore(opts) {
 
   // 自分の LMS 科目（サイト）の一覧。学期の情報があれば今の学期のものだけにする
   async function mySites() {
-    const r = await fetch('/direct/site.json?_limit=300', { credentials: 'include' });
+    const r = await fetch('/direct/site.json?_limit=300&_=' + Date.now(), { credentials: 'include', cache: 'no-store' });
     if (!r.ok) throw new Error('LMS の科目一覧が読めませんでした');
     const all = ((await r.json()).site_collection || []).filter((s) => s.type === 'course' || s.type === 'project');
     const y = today.slice(0, 4), m = +today.slice(5, 7);
     const ay = m <= 3 ? +y - 1 : +y;                  // 年度
     // 農工大の LMS は科目名の先頭に「['26月1]」のように年度（下2桁）が付く。今年度のものと、年度の付かないサイトだけにする
     const yearOf = (t) => { const mm = String(t || '').match(/^\s*\[\s*'?(\d{2})/); return mm ? 2000 + +mm[1] : null; };
-    const list = all.filter((s) => { const yy = yearOf(s.title); return yy === null || yy === ay; });
+    // 年度の付かないサイトでも、題名に別の年度（例「…2025」）が書かれていれば前の年度のものとして除く
+    const otherYear = (t) => { const m4 = String(t || '').match(/(?:^|[^\d])(20\d{2})(?:[^\d]|$)/); return m4 && +m4[1] !== ay && +m4[1] !== ay + 1; };
+    const list = all.filter((s) => { const yy = yearOf(s.title); return yy === null ? !otherYear(s.title) : yy === ay; });
+    if (!list.length) throw new Error('LMS の科目が1つも見つかりません（ログインが切れているか、一覧を読めていません）');
     return list.map((s) => ({ id: s.id, title: String(s.title || s.id).trim() }));
   }
 
@@ -499,7 +503,8 @@ var TuatLmsCore = function TuatLmsCore(opts) {
       const date = m && schedDate(m);
       if (!date) continue;
       const st = schedStatus(line);
-      if (st) rows.push({ date, kind: st, label: `（${title.slice(0, 40)}より）`, evidence: line.slice(0, 120) });
+      // 「オンデマンドへの変更に伴い期限を延長」のような締切の行は、オンデマンドの日にしない（実地 12/10 の誤検出）
+      if (st && !(st === 'ondemand' && SCHED_DEADLINE.test(line))) rows.push({ date, kind: st, label: `（${title.slice(0, 40)}より）`, evidence: line.slice(0, 120) });
       else if (SCHED_MAKEUP.test(line) && date >= today) makeups.push(line.slice(0, 120));
     }
     return { rows, makeups };
@@ -651,6 +656,8 @@ var TuatLmsCore = function TuatLmsCore(opts) {
       for (const re of DUE_RES) { re.lastIndex = 0; const m = re.exec(line); if (m) { hit = findDue(m[0], 0); if (hit) break; } }
       if (!hit) return;
       const day = hit.due.slice(0, 10);
+      // 年の書いていない日付が120日より先になるのは、前の年度の古い記述（例：去年の「5/23まで」）とみなして出さない
+      if (!/\d{4}\s*[年/.\-]/.test(hit.raw) && day > jstDate(new Date(Date.now() + 120 * 864e5))) return;
       if (day < yesterday || formDays.includes(day) || seen.has(day + line)) return;
       seen.add(day + line);
       // 題名はその行をそのまま使う（日付を抜くと「レポートは にメールで提出」のように読みにくくなるため）

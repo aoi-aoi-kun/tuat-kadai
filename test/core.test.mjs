@@ -9,6 +9,7 @@ import { DOMParser as LinkeDOMParser } from "linkedom";
 class DOMParser { parseFromString(s, t) { return new LinkeDOMParser().parseFromString(/<html/i.test(s) ? s : `<html><body>${s}</body></html>`, t); } }
 
 const day = (d) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date(Date.now() + d * 864e5));
+const AY = (() => { const [y, m] = day(0).split("-").map(Number); return m <= 3 ? y - 1 : y; })(); // 年度
 const md = (d) => { const [, m, dd] = day(d).split("-"); return `${+m}/${+dd}`; };
 
 function load(routes) {
@@ -99,4 +100,22 @@ test("日程の行を呼ぶ側に渡す（通常の回・休講・補講振替�
   assert.equal(kinds[day(10)], "cancel");
   assert.equal(got[0].makeups.length, 1);
   assert.equal(got[0].readAll, true);
+});
+
+test("実地の誤検出：期限延長の行はオンデマンドにしない・前年度の年なし日付は課題にしない・前年度のサイトは読まない", async () => {
+  const { core } = load({
+    "/direct/site.json": { site_collection: [
+      { id: "2026_A", title: `['${String(AY).slice(2)}金1]人と動物の関係論`, type: "course" },
+      { id: "P1", title: `全学共通プログラム_農学基礎ゼミ${AY - 1}`, type: "project" },
+      { id: "P2", title: "学科連絡", type: "project" } ] },
+    "/direct/lessons/site/S1": { lessons_collection: [] },
+    "/direct/announcement/site/S1": { announcement_collection: [{ id: "a", title: "変更", createdOn: Date.now(), body:
+      `<p>・期限:${day(11).replace(/-/g, "/").replace(/^(\d{4})\/0?(\d+)\/0?(\d+)$/, "$1年$2月$3日")}(月)23:59まで ←オンデマンド講義への変更に伴い期限を延長しました</p><p>アンケートは ${md(200)} 18:00までに回答してください</p>` }] },
+  });
+  const got = [];
+  const items = await core.pageDeadlineItems(sites, { onSchedule: (site, rows) => got.push(...rows) });
+  assert.ok(!got.some((r) => r.kind === "ondemand"), JSON.stringify(got));
+  assert.ok(!items.some((i) => String(i.source_id).startsWith("text:") && i.due_at.startsWith(day(200))), "年なしで200日先は出さない");
+  const ss = await core.mySites();
+  assert.deepEqual(ss.map((s) => s.id).sort(), ["2026_A", "P2"]);
 });
