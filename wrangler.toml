@@ -1,0 +1,29 @@
+name = "tuat-dist"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tuat_dist"
+database_id = "<your-d1-database-id>" # npx wrangler d1 create tuat_dist で作った ID に置き換える
+
+# 利用者ごとの回数制限（全員共有の10万回/日を1人で使い切らせない）
+[[ratelimits]]
+name = "RL"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
+[triggers]
+crons = ["* * * * *"] # iCal を毎分 ICAL_BATCH 人ずつ取得（3人なら約180人まで毎時1周）
+
+[vars]
+DAILY_ROWS = "1000" # 1人1日の書き込み行数の上限（実績は1日500〜560行）
+ICAL_BATCH = "3"
+# Secret（wrangler secret put）：ICAL_KEY = 32バイトのbase64（iCal URL暗号化用）
+
+# 収集スクリプトを Text として同梱し /kit/ から配信（コードは公開リポジトリで公開）
+[[rules]]
+type = "Text"
+globs = ["**/*.template.js"]
+fallthrough = false
