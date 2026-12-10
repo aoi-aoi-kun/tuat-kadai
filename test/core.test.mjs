@@ -48,8 +48,8 @@ test("締切の無い課題・小テストを捨てない（新しいものは�
   assert.equal(byId["asg:a1"].due_at, `${day(0)}T23:59:00+09:00`);
   assert.match(byId["asg:a1"].note, /^【推定】/);
   assert.ok(!byId["asg:a2"], "提出済みの期限なしは出さない");
-  assert.equal(byId["quiz:11"].review, false);
-  assert.equal(byId["quiz:11"].due_at, `${day(-2)}T23:59:00+09:00`, "公開日を授業日とみなす");
+  assert.equal(byId["quiz:11"].due_at, null, "公開日（2日前）を授業日とみなすと過ぎている→要確認");
+  assert.equal(byId["quiz:11"].review, true);
   assert.equal(byId["quiz:12"].review, true);
   assert.equal(byId["quiz:12"].due_at, null);
   assert.ok(byId["quiz:13"] && !byId["quiz:13"].estimated);
