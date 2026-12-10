@@ -238,13 +238,24 @@ async function today(c: Ctx, url: URL) {
   const q = url.searchParams.get("date") ?? "";
   const date = /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : jstDate();
   const wd = ((new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7) + 1; // 1=月
-  const [classes, sessions, alerts] = await c.s.batch([
+  const [classes, sessions, alerts, runs] = await c.s.batch([
     c.s.prepare(`SELECT id, title, teacher, room, period FROM courses WHERE user_id = ?1 AND weekday = ?2 ORDER BY period`, wd),
     c.s.prepare(`SELECT id, course_title, kind, title, starts_at, ends_at, room, note, estimated FROM sessions
                  WHERE user_id = ?1 AND starts_at >= ?2 AND starts_at < ?3 AND ${NOT_DUP} ORDER BY starts_at`, date, date + "T99"),
     c.s.prepare(`SELECT source, target, message, created_at FROM alerts WHERE user_id = ?1 AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 20`),
+    c.s.prepare(`SELECT job, MAX(created_at) AS last FROM logs WHERE user_id = ?1 AND job IN ('collector_lms', 'collector_campusweb') GROUP BY job`),
   ]);
   const dl = await deadlineData(c.s, 7);
+  // 取り込みが1日以上止まっていたら朝の報告で知らせる（ブラウザで LMS・CampusWeb を開かないと取り込まれないため）
+  const lastOf = Object.fromEntries((runs.results as { job: string; last: string }[]).map((r) => [r.job, r.last]));
+  const stale = (["collector_lms", "collector_campusweb"] as const).flatMap((job) => {
+    const last = lastOf[job];
+    const hours = last ? Math.floor((Date.now() - Date.parse(last.replace(" ", "T") + "Z")) / 3600000) : null;
+    if (hours !== null && hours < 24) return [];
+    const name = job === "collector_lms" ? "LMS" : "CampusWeb";
+    return [{ job, last_at: last ? nowIso(Date.parse(last.replace(" ", "T") + "Z")) : null, hours,
+      message: hours === null ? `${name} からまだ一度も取り込んでいません` : `${name} の取り込みが ${Math.floor(hours / 24)} 日止まっています。ブラウザで ${name} を開いてください` }];
+  });
   return json({
     date, weekday: wd,
     timetable: (classes.results as { period: number | null }[]).map((r) => ({ ...r, time: r.period ? PERIODS[r.period - 1] ?? null : null })),
@@ -254,6 +265,7 @@ async function today(c: Ctx, url: URL) {
     due_tomorrow: dl.tasks.filter((t) => t.bucket === "tomorrow"),
     needs_review_count: dl.needs_review.length,
     alerts: alerts.results, // 読めなかった情報源（朝の報告で必ず伝える）
+    stale, // 取り込みが止まっている情報源（朝の報告で必ず伝える）
   });
 }
 
@@ -324,6 +336,19 @@ async function setFlag(c: Ctx, which: keyof typeof FLAG_SQL, body: Json) {
   const extra = which === "complete" ? [nowIso()] : [];
   const res = await c.s.batch(list.map((id) => c.s.prepare(FLAG_SQL[which], id, ...extra)));
   return json({ ok: true, updated: changes(res) });
+}
+
+// フォームの受領メールなどから、提出済みのフォームを完了にする（Muse が Gmail の受領メールの URL を渡す）
+const FORM_ID = /(?:docs\.google\.com\/forms\/d\/(?:e\/)?|forms\.office\.com\/[^?#]*[?&]id=|forms\.cloud\.microsoft\/[^?#]*[?&]id=)([A-Za-z0-9_-]{20,120})/;
+async function completeForms(c: Ctx, body: Json) {
+  const urls = Array.isArray(body.urls) ? body.urls.slice(0, MAX_ITEMS).map((u) => String(u).slice(0, 2000)) : [];
+  const formIds = [...new Set(urls.map((u) => u.match(FORM_ID)?.[1]).filter((v): v is string => !!v))];
+  if (!formIds.length) return err(400, "bad_request", "urls（フォームの URL の配列）が必要です。forms.gle の短縮 URL は照合できません");
+  const res = await c.s.batch(formIds.map((fid) => c.s.prepare(
+    `UPDATE tasks SET done_at = ?3, done_by = 'mail', updated_at = datetime('now')
+     WHERE user_id = ?1 AND done_at IS NULL AND url IS NOT NULL AND instr(url, ?2) > 0 RETURNING id, title`, fid, nowIso())));
+  const done = res.flatMap((r) => (r.results ?? []) as { id: number; title: string }[]);
+  return json({ ok: true, matched_forms: formIds.length, updated: done.length, tasks: done });
 }
 
 async function writeLog(c: Ctx, body: Json) {
@@ -483,6 +508,7 @@ export default {
     switch (path) {
       case "ingest": return ingest(c, body);
       case "complete": return setFlag(c, body.undo === true ? "uncomplete" : "complete", body);
+      case "complete-forms": return completeForms(c, body);
       case "triage": return setFlag(c, "triage", body);
       case "reviewed": return setFlag(c, "reviewed", body); // 要確認 → 締切一覧へ（未提出だった場合）
       case "materials_read": return setFlag(c, "materials_read", body);

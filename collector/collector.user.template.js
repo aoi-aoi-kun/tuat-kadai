@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         課題見逃し防止：LMS・CampusWeb 取り込み（農工大・提供版）
 // @namespace    tuat-dist
-// @version      1.0.9
-// @description  あなたのブラウザでLMS（SIRIUS）とCampusWebを読み、課題・小テスト・授業ページのフォーム締切・休講・教室変更・掲示の表題を、あなた専用の保存先に送ります。大学のID・パスワードは扱いません。資料のファイルはダウンロードしません（一覧だけ）。
+// @version      1.1.0
+// @description  あなたのブラウザでLMS（SIRIUS）とCampusWebを読み、課題・小テスト・授業ページのフォーム締切・休講・教室変更・掲示の表題を、あなた専用の保存先に送ります。大学のID・パスワードは扱いません。資料のファイルは保存しません（PDF は締切を探すためにブラウザの中で読むだけ。「ダウンロードしないで」とある資料は読みません）。
 // @match        https://web.sirius.tuat.ac.jp/campusweb/portal.do*
 // @match        https://lms.sirius.tuat.ac.jp/*
-// @noframes
 // @run-at       document-idle
+// @require      https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js#sha256=5b5799e6f8c680663207ac5b42ee14eed2a406fa7af48f50c154f0c0b1566946
+// @require      https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js#sha256=feabdf309770ed24bba31a5467836cdc8cf639c705af27d52b585b041bb8527b
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -35,7 +36,10 @@
     GM_setValue('sentHashes', {});
     GM_setValue('apiBase', API);
   }
-  const TOKEN = GM_getValue('distToken', '') || askToken();
+  // カレンダーの「公開(プライベート)」URL は枠（iframe）の中に出ることがあるので、枠の中でも動く。ただし枠の中では URL を拾うことしかしない
+  const IN_FRAME = window.top !== window.self;
+  if (IN_FRAME && location.hostname !== 'lms.sirius.tuat.ac.jp') return;
+  const TOKEN = GM_getValue('distToken', '') || (IN_FRAME ? '' : askToken());
   if (!TOKEN) return;
 
   const LMS_ENTRY = 'https://web.sirius.tuat.ac.jp/campusweb/campussquare.do?_flowId=PTW8201000-flow';
@@ -273,6 +277,66 @@
     return (await listMaterials(sites.map((s) => s.id))).map((it) => ({
       type: 'material', source: 'lms', source_id: it.url, title: it.title, url: it.url, course_title: titleOf[it.site], no_download: it.noDownload,
     }));
+  }
+
+  // ───── PDF 資料の中に書かれた締切（1.1.0〜） ─────
+  // ・資料は保存しない。ブラウザの中で文字を読み、「締切・期限・提出」と日付が同じ行にあるものだけを課題として送る（本文は送らない）
+  // ・「ダウンロードしないで」とある資料は開かない。15MB まで、1回 15 件まで、前に読んだ版は読み直さない
+  const PDF_DUE = /期限|締切|締め切り|〆切|提出|deadline|due/i;
+  const PDF_TIME = /(\d{1,2})[:：時](\d{2})?分?/;
+  async function pdfText(url) {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await r.arrayBuffer()), isEvalSupported: false,
+      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/', cMapPacked: true }).promise;
+    const pages = [];
+    for (let n = 1; n <= Math.min(doc.numPages, 30); n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      // 同じ高さの文字を1行にまとめる
+      const rows = new Map();
+      for (const it of tc.items) { const y = Math.round((it.transform || [0, 0, 0, 0, 0, 0])[5]); rows.set(y, (rows.get(y) || '') + it.str); }
+      pages.push([...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, t]) => t.normalize('NFKC').replace(/\s+/g, ' ').trim()).filter(Boolean));
+    }
+    doc.destroy();
+    return pages;
+  }
+  async function pdfDeadlineItems(sites) {
+    if (typeof pdfjsLib === 'undefined') return [alertItem('lms_pdf', 'PDF 資料', 'PDF を読む部品を読み込めませんでした。PDF の中の締切は確認できていません')];
+    const titleOf = Object.fromEntries(sites.map((s) => [s.id, s.title]));
+    const key = 'pdfDone:' + API;
+    const doneMap = GM_getValue(key, {});
+    const since = jstDate(new Date(Date.now() - 150 * 864e5));
+    const list = (await listMaterials(sites.map((s) => s.id)))
+      .filter((m) => !m.noDownload && /\.pdf$/i.test(m.path) && (m.size || 0) <= 15e6 && (!m.modified_at || m.modified_at.slice(0, 10) >= since));
+    const sig = (m) => `${m.size || ''}|${m.modified_at || ''}`;
+    const todo = list.filter((m) => doneMap[m.url] !== sig(m)).slice(0, 15);
+    const items = [];
+    await pool(todo, 2, async (m) => {
+      try {
+        const pages = await pdfText(m.url);
+        let n = 0;
+        pages.forEach((lines, pi) => lines.forEach((line, li) => {
+          if (n >= 10 || line.length > 200) return;
+          const near = line + ' ' + (lines[li + 1] || ''); // 「提出期限」の次の行に日付があることも多い
+          if (!PDF_DUE.test(line)) return;
+          const dm = near.match(SCHED_DATE);
+          const date = dm && schedDate(dm);
+          if (!date || date < today) return;
+          if (/(小テスト|試験)の?(日|日程)|授業日|休講/.test(line) && !/提出|締切|期限/.test(line)) return;
+          const tm = near.slice(near.indexOf(dm[0]) + dm[0].length).match(PDF_TIME);
+          const time = tm && +tm[1] <= 24 ? `${String(Math.min(+tm[1], 23)).padStart(2, '0')}:${tm[2] || '00'}` : '23:59';
+          n++;
+          items.push({ type: 'task', source: 'lms_pdf', source_id: 'pdf:' + hashOf(m.url) + ':' + date + ':' + hashOf(line), kind: 'other',
+            title: '【資料】' + line.replace(SCHED_DATE, '').replace(/^[\s・:：\-－]+/, '').slice(0, 50), due_at: `${date} ${time}`, estimated: !tm,
+            url: m.url, course_title: titleOf[m.site], note: `資料「${m.title}」${pi + 1}ページより：「${near.slice(0, 160)}」${tm ? '' : '（時刻の記載なし。23:59 で仮置き）'}` });
+        }));
+        doneMap[m.url] = sig(m);
+      } catch (err) {
+        items.push(alertItem('lms_pdf', `${titleOf[m.site]}：${m.title}`, `PDF を読めませんでした（${err.message}）。中に締切が書かれていないか目で確認してください`));
+      }
+    });
+    GM_setValue(key, doneMap);
+    return items;
   }
 
   // ───── LMSの「授業」ページ（レッスン）本文にあるフォームの締切 ─────
@@ -817,6 +881,17 @@
   }
 
   // ───────────────────────── 実行 ─────────────────────────
+  if (IN_FRAME) {
+    // 枠の中：カレンダーの URL を拾うだけ（2分間、画面の変化も見る）
+    await registerIcalIfShown();
+    if (document.body) {
+      let busy = false;
+      const ob = new MutationObserver(() => { if (busy) return; busy = true; setTimeout(async () => { await registerIcalIfShown(); busy = false; }, 800); });
+      ob.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['value', 'href'] });
+      setTimeout(() => ob.disconnect(), 120000);
+    }
+    return;
+  }
   if (location.hostname === 'lms.sirius.tuat.ac.jp') {
     await registerIcalIfShown();
     // 「公開(プライベート)」はボタンを押した後に URL が出ることがあるので、2分間は画面の変化を見て拾う
@@ -846,6 +921,10 @@
         const items = [];
         try { items.push(...await lmsTaskItems(assignments, sites)); } catch (err) { result.errors.push('課題: ' + err.message); items.push(alertItem('lms', 'LMSの課題', '課題一覧を読めませんでした：' + err.message)); }
         try { items.push(...await materialItems(sites)); } catch (err) { result.errors.push('資料: ' + err.message); }
+        if (force || stale('lmsPdfAt', 180)) {
+          try { items.push(...await pdfDeadlineItems(sites)); GM_setValue('lmsPdfAt', Date.now()); }
+          catch (err) { result.errors.push('PDF 資料: ' + err.message); }
+        }
         if (force || stale('lmsPagesAt', 180)) {
           try { items.push(...await pageDeadlineItems(sites)); GM_setValue('lmsPagesAt', Date.now()); }
           catch (err) { result.errors.push('授業ページ: ' + err.message); }

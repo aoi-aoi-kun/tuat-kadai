@@ -44,6 +44,7 @@ ingest の items の形:
 2. 掲示の題名・本文から、課題・提出物・締切・試験・休講・補講・教室変更・日程変更を探し、見つけたものを ingest で登録する（締切の根拠は note に書く）。
 3. 読み終えた掲示は triage、確認した資料は materials_read で処理済みにする。資料の中身を読めなかった・開けなかったものは alert として登録する。
 4. （Gmail 連携を有効にしている場合のみ）その日の大学関係のメールも同じように確認する。
+   さらに、その日に届いた Google フォーム・Microsoft Forms の受領メール（「回答のコピー」「回答を送信しました」など）を探し、メールの中のフォームの URL（docs.google.com/forms/d/… など）を集めて POST complete-forms {"urls":[…]} を送る。完了になった課題（tasks）があれば題名を知らせる。メールの本文は送らない。
 5. 最後に log {"job":"muse_night","result":{"登録":件数,"処理済み":件数,"alerts":件数}} を送る。
 6. 新しく登録したものがあれば、私に短く知らせる。何もなければ知らせなくてよい。
 ```
@@ -61,7 +62,8 @@ ingest の items の形:
 - 7日以内の試験（exams）
 - 要確認（needs_review_count）が1件以上あれば「【要確認】締切の書かれていないフォームが N 件あります。提出済みなら『終わった』、まだなら『未提出』と教えてください」と1行だけ添える（一覧は聞かれたら GET deadlines の needs_review で出す）
 - 読めなかった情報源（alerts）が1件でもあれば「⚠ 読めなかったもの」として必ず書く
-- status の last_run_by_job で collector_lms / collector_campusweb が2日以上動いていなければ「LMS・CampusWeb を一度開いてください」と添える
+- today の stale が1件でもあれば、その message を「⚠ 取り込みが止まっています」として必ず書く（ブラウザで LMS・CampusWeb を開くと再開します）
+- 題名が【資料】で始まる課題は PDF 資料から読んだ締切。note の根拠（資料名とページ）を短く添える
 ```
 
 チャットで「〇〇終わった」と言われたら、GET deadlines で該当の課題を探して complete する（Classroom の課題も同じ）。要確認のフォームを「未提出」と言われたら reviewed で締切一覧へ移す（【推定】の締切のまま）。「課題追加して」は ingest（source は "muse"）。

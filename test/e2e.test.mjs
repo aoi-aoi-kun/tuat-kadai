@@ -234,3 +234,24 @@ test("授業ページ由来の休講・試験：CampusWeb に同じ科目・同�
   // 試験は締切一覧の試験欄にも出る
   assert.equal((await call(H.token, "GET", "/v1/today?date=" + day(5))).body.sessions.length, 1);
 });
+
+test("フォームの受領メールの URL で完了にできる・取り込みが止まると today に出る", async () => {
+  const I = newUser("Iさん");
+  const fid = "1FAIpQLSexampleExampleExample123";
+  await call(I.token, "POST", "/v1/ingest", { items: [
+    { type: "task", source: "lms_page", source_id: "form:x", kind: "form", title: "感想フォーム", due_at: `${day(2)} 23:59`, url: `https://docs.google.com/forms/d/e/${fid}/viewform` },
+    { type: "task", source: "lms", source_id: "asg:9", title: "レポート", due_at: `${day(2)} 23:59` },
+  ] });
+  // 取り込みの記録がまだ無い → stale に2件
+  assert.equal((await call(I.token, "GET", "/v1/today")).body.stale.length, 2);
+  assert.equal((await call(I.token, "POST", "/v1/complete-forms", { urls: ["https://forms.gle/abc"] })).status, 400);
+  const r = await call(I.token, "POST", "/v1/complete-forms", { urls: [`https://docs.google.com/forms/d/e/${fid}/viewresponse?edit2=zzz`] });
+  assert.equal(r.body.updated, 1);
+  const tasks = (await call(I.token, "GET", "/v1/deadlines")).body.tasks;
+  assert.deepEqual(tasks.map((t) => t.title), ["レポート"]);
+  // 閲覧専用キーでは使えない・他人のフォームは消せない
+  await call(I.token, "POST", "/v1/log", { job: "collector_lms", result: {} });
+  await call(I.token, "POST", "/v1/log", { job: "collector_campusweb", result: {} });
+  assert.equal((await call(I.token, "GET", "/v1/today")).body.stale.length, 0);
+  assert.equal((await call(A.token, "POST", "/v1/complete-forms", { urls: [`https://docs.google.com/forms/d/e/${fid}/viewform`] })).body.updated, 0);
+});

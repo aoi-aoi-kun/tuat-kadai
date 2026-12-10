@@ -24,7 +24,7 @@ LMS（SIRIUS）と CampusWeb から課題・締切・休講などを集め、利
 ## API（Authorization: Bearer <合言葉>）
 - 合言葉は2種類：書き込みもできる `t_…`、読むだけの閲覧専用キー `v_…`。サーバーには SHA-256 のハッシュだけを保存
 - 読み取り（両方）: GET /v1/status, /v1/today?date=, /v1/deadlines?days=, /v1/courses, /v1/sessions?from=&to=, /v1/bulletins?untriaged=1, /v1/materials?unread=1, /v1/alerts
-- 書き込み（`t_` のみ）: POST /v1/ingest {items[≤40]}, /v1/complete {ids, undo?}, /v1/triage {ids}, /v1/materials_read {ids}, /v1/log {job,result}, /v1/view-key, /v1/ics-key, /v1/ical-url {url}
+- 書き込み（`t_` のみ）: POST /v1/ingest {items[≤40]}, /v1/complete {ids, undo?}, /v1/complete-forms {urls}（フォームの受領メールの URL で完了にする）, /v1/triage {ids}, /v1/materials_read {ids}, /v1/log {job,result}, /v1/view-key, /v1/ics-key, /v1/ical-url {url}
 - 配信: GET /ics/<key>.ics（カレンダー購読用、キーは作り直せる）
 
 ## 取り込みの仕様
@@ -35,6 +35,8 @@ LMS（SIRIUS）と CampusWeb から課題・締切・休講などを集め、利
 - 同じフォーム URL が複数の科目に貼られている場合は、科目ごとに別の課題として扱う
 - **締切を過ぎた未提出の課題は取り込まない**。LMS 上では出欠確認など「未提出のまま締切が過ぎる」ものが多く、通知が埋もれるため。提出済みは締切後14日まで、小テストは締切後は送らない
 - 完了の印は再取り込みで消えない
+- PDF 資料：保存せずブラウザの中で文字を読み、「締切・期限・提出」と日付が同じ行（または次の行）にあるものを【資料】付きの課題として送る。送るのはその行と資料名・ページだけ。「ダウンロードしないで」とある資料・15MB を超えるものは読まない。読めなかった PDF は「要確認」として知らせる。PDF の読み取りには pdf.js（Mozilla、Apache-2.0）を jsDelivr から完全性ハッシュつきで読み込む
+- today の `stale`：LMS・CampusWeb の取り込みが24時間以上止まっていれば、朝の報告で知らせるために返す
 - 授業ページ・お知らせの本文から、休講・オンデマンド・試験の日を読み取って授業の予定（sessions、source=lms_page）に入れる。同じ科目・同じ日は 試験 > 休講 > オンデマンド。CampusWeb に同じ科目・同じ日の行があれば表示しない（CampusWeb が正）。授業のない曜日の記述、補講・振替（時刻が分からない）、前にあった記述が消えたときは登録せず「要確認」として知らせる
 
 ## 無料枠・負荷への対策
@@ -52,5 +54,5 @@ LMS（SIRIUS）と CampusWeb から課題・締切・休講などを集め、利
 5. `npm test`
 
 ## 取り扱い
-- LMS の資料ファイルは保存しない（一覧だけ）。「ダウンロードしないで」と書かれた資料は対象外
+- LMS の資料ファイルは保存しない（一覧と、PDF から読んだ締切の行だけ）。「ダウンロードしないで」と書かれた資料は対象外
 - 閲覧専用キーも、持っている人は締切や掲示を読めます。Space などで他の人と共有しないでください
