@@ -653,8 +653,9 @@ var TuatLmsCore = function TuatLmsCore(opts) {
       const day = hit.due.slice(0, 10);
       if (day < yesterday || formDays.includes(day) || seen.has(day + line)) return;
       seen.add(day + line);
-      let title = line.replace(hit.raw, '').replace(/^[\s・:：\-－*●■◆○◎※]+|[\s、。:：]+$/g, '').trim();
-      if (title.length < 4) title = ((lines[i - 1] || '').trim() || '提出物') + ' ' + title;
+      // 題名はその行をそのまま使う（日付を抜くと「レポートは にメールで提出」のように読みにくくなるため）
+      let title = line.replace(/^[\s・:：\-－*●■◆○◎※]+|[\s、。:：]+$/g, '').trim();
+      if (!TEXT_SUBMIT.test(line) && lines[i - 1]) title = `${lines[i - 1].trim().slice(0, 40)}：${title}`;
       if (t.title && !title.includes(t.title)) title = `${title.slice(0, 60)}（${t.title}）`;
       out.push({ type: 'task', source: 'lms_page', source_id: 'text:' + hashOf(site + '|' + t.id + '|' + day + '|' + line), kind: 'report', site,
         title: title.slice(0, 200), due_at: hit.due, estimated: false, url: t.portal || null, course_title: siteTitle,
