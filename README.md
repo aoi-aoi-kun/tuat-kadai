@@ -53,6 +53,9 @@ LMS（SIRIUS）と CampusWeb から課題・締切・休講などを集め、利
 4. `.dev.vars` に `ICAL_KEY=<base64 の32バイト>` を書く
 5. `npm test`
 
+## 問い合わせ
+Instagram [@kadai_wasurenai](https://www.instagram.com/kadai_wasurenai/) の DM へ。
+
 ## 取り扱い
 - LMS の資料ファイルは保存しない（一覧と、PDF から読んだ締切の行だけ）。「ダウンロードしないで」と書かれた資料は対象外
 - 閲覧専用キーも、持っている人は締切や掲示を読めます。Space などで他の人と共有しないでください
