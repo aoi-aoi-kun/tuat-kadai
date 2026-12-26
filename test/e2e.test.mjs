@@ -119,6 +119,7 @@ test("入力の上限・iCal URL の制限", async () => {
   assert.equal((await call(A.token, "POST", "/v1/ingest", { items: Array(41).fill(task()) })).status, 413);
   assert.equal((await call(A.token, "POST", "/v1/ical-url", { url: "https://evil.example.com/x.ics" })).status, 400);
   assert.equal((await call(A.token, "POST", "/v1/ical-url", { url: "https://lms.sirius.tuat.ac.jp/access/calendar/opaq/abc/main.ics" })).status, 200);
+  assert.equal((await call(A.token, "POST", "/v1/ical-url", { url: "https://lms.sirius.tuat.ac.jp:443/access/calendar/opaq/abc/main.ics" })).status, 200); // LMS が表示する :443 付きの形
 });
 
 test("ICS 配信は本人分だけ・キーを作り直すと旧URLは404", async () => {
