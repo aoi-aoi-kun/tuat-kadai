@@ -54,7 +54,7 @@ LMS（SIRIUS）と CampusWeb から課題・締切・休講などを集め、利
 5. `npm test`
 
 ## 問い合わせ
-Instagram [@kadai_wasurenai](https://www.instagram.com/kadai_wasurenai/) の DM へ。
+利用者は、招待のときに伝える運営者の LINE へ。コードの不具合は GitHub の Issue でも受け付けます。
 
 ## 取り扱い
 - LMS の資料ファイルは保存しない（一覧と、PDF から読んだ締切の行だけ）。「ダウンロードしないで」と書かれた資料は対象外

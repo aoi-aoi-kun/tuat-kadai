@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         課題見逃し防止：LMS・CampusWeb 取り込み（農工大・提供版）
 // @namespace    tuat-dist
-// @version      1.1.0
+// @version      1.1.1
 // @description  あなたのブラウザでLMS（SIRIUS）とCampusWebを読み、課題・小テスト・授業ページのフォーム締切・休講・教室変更・掲示の表題を、あなた専用の保存先に送ります。大学のID・パスワードは扱いません。資料のファイルは保存しません（PDF は締切を探すためにブラウザの中で読むだけ。「ダウンロードしないで」とある資料は読みません）。
 // @match        https://web.sirius.tuat.ac.jp/campusweb/portal.do*
 // @match        https://lms.sirius.tuat.ac.jp/*
@@ -712,17 +712,19 @@
   }
 
   // LMS カレンダーの「公開(プライベート)」URL を見つけたら、自動で登録する（ブラウザを閉じている間の締切も拾うため）
-  const ICAL_RE = /https:\/\/lms\.sirius\.tuat\.ac\.jp\/access\/calendar\/opaq\/[^\s"'<>]+?\.ics/;
+  // LMS は「https://lms.sirius.tuat.ac.jp:443/…」のようにポート番号を付けて表示することがあるので、:443 も拾って外す
+  const ICAL_RE = /https:\/\/lms\.sirius\.tuat\.ac\.jp(?::443)?\/access\/calendar\/opaq\/[^\s"'<>]+?\.ics/;
+  const icalNorm = (u) => u.trim().replace(/^(https:\/\/lms\.sirius\.tuat\.ac\.jp):443\//, '$1/');
   async function registerIcalIfShown() {
     // リンク・入力欄・画面の文字のどこに出ていても拾う
     const texts = [...document.querySelectorAll('a[href], input, textarea')].map((el) => el.getAttribute('href') || el.value || '');
     texts.push(document.body ? document.body.innerText : '');
     const m = texts.map((v) => (v || '').match(ICAL_RE)).find(Boolean);
-    const a = m && m[0];
-    if (!a || GM_getValue('icalUrl', '') === a.trim()) return;
+    const a = m && icalNorm(m[0]);
+    if (!a || icalNorm(GM_getValue('icalUrl', '')) === a) return;
     try {
-      await api('POST', 'ical-url', { url: a.trim() });
-      GM_setValue('icalUrl', a.trim());
+      await api('POST', 'ical-url', { url: a });
+      GM_setValue('icalUrl', a);
       toast('LMSカレンダーを登録しました。ブラウザを閉じている間の締切も自動で拾います');
     } catch (err) { toast('LMSカレンダーの登録に失敗しました：' + err.message, true); }
   }
@@ -904,7 +906,7 @@
     GM_registerMenuCommand('📅 LMSカレンダーのURLを登録', async () => {
       const u = (window.prompt('LMS のカレンダー →「公開(プライベート)」に出る URL（…/access/calendar/opaq/…ics）を貼り付けてください') || '').trim();
       if (!u) return;
-      try { await api('POST', 'ical-url', { url: u }); GM_setValue('icalUrl', u); toast('LMSカレンダーを登録しました'); }
+      try { await api('POST', 'ical-url', { url: icalNorm(u) }); GM_setValue('icalUrl', icalNorm(u)); toast('LMSカレンダーを登録しました'); }
       catch (err) { toast('登録に失敗しました：' + err.message, true); }
     });
     let running = false;
