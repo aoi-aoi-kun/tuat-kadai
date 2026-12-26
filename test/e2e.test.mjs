@@ -5,6 +5,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 
 const PORT = 8799, BASE = `http://127.0.0.1:${PORT}`;
+const WIN = process.platform === "win32", NPX = WIN ? "npx.cmd" : "npx"; // Windows では npx.cmd をシェル経由で起動する
 let dev;
 const admin = (...a) => execFileSync("node", ["scripts/admin.mjs", ...a], { encoding: "utf8" });
 const newUser = (name) => {
@@ -22,17 +23,21 @@ const day = (d) => new Date(Date.now() + 9 * 3600000 + d * 86400000).toISOString
 
 before(async () => {
   rmSync(".wrangler/state", { recursive: true, force: true });
-  execFileSync("npx", ["wrangler", "d1", "migrations", "apply", "tuat_dist", "--local"], { stdio: "ignore" });
+  execFileSync(NPX, ["wrangler", "d1", "migrations", "apply", "tuat_dist", "--local"], { stdio: "ignore", shell: WIN });
   admin("add-term", "test-term", day(-60), day(120));
   A = newUser("Aさん"); B = newUser("Bさん");
-  dev = spawn("npx", ["wrangler", "dev", "--local", "--port", String(PORT), "--test-scheduled"], { stdio: "ignore", detached: true });
+  // .dev.vars が無くても動くように、試験用のダミー ICAL_KEY（本番の鍵ではない）を渡す
+  const dummyKey = Buffer.alloc(32, 7).toString("base64");
+  dev = spawn(NPX, ["wrangler", "dev", "--local", "--port", String(PORT), "--test-scheduled", "--var", `ICAL_KEY:${dummyKey}`], { stdio: "ignore", detached: !WIN, shell: WIN });
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(BASE + "/health")).ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error("wrangler dev が起動しません");
 });
-after(() => { try { process.kill(-dev.pid); } catch {} });
+after(() => {
+  try { if (WIN) execFileSync("taskkill", ["/pid", String(dev.pid), "/T", "/F"], { stdio: "ignore" }); else process.kill(-dev.pid); } catch {}
+});
 
 const task = (o = {}) => ({ type: "task", source: "lms", source_id: "asg:1", title: "レポート1", due_at: `${day(3)} 23:59`, course_title: "生態学", ...o });
 
